@@ -1,0 +1,84 @@
+name: iOS build
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: adhoc, testflight or preview (simulator recording, no Apple account)
+        required: true
+        default: adhoc
+      bundle_id:
+        required: true
+      upload_url:
+        description: Signed storage URL the .ipa (ad-hoc) or screen recording (preview) is uploaded to directly
+        required: false
+        default: ''
+      done_url:
+        required: true
+      upload_token:
+        required: true
+      team_id:
+        description: Apple Team ID (an identifier, not a secret; it is inside every signed app). Empty for preview.
+        required: false
+        default: ''
+      save_icon:
+        description: Commit the app icon the build draws to the repo (true or false)
+        required: false
+        default: 'true'
+      reuse_run_id:
+        description: Run whose saved archive to send instead of compiling again (TestFlight only)
+        required: false
+        default: ''
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    # No Apple key is stored in this repo. id-token lets the job prove to MobileCode which repo and run it is,
+    # and MobileCode then hands this one job the key, encrypted to a key pair that exists only inside the job.
+    permissions:
+      actions: read
+      contents: write   # only to commit the app icon the build draws (App/Assets.xcassets/AppIcon.appiconset)
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch saved archive
+        if: ${{ inputs.reuse_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: xcarchive-adhoc
+          path: build
+          run-id: ${{ inputs.reuse_run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+      - name: Build
+        env:
+          REUSE_RUN_ID: ${{ inputs.reuse_run_id }}
+          TEAM_ID: ${{ inputs.team_id }}
+          BUNDLE_ID: ${{ inputs.bundle_id }}
+          UPLOAD_URL: ${{ inputs.upload_url }}
+          DONE_URL: ${{ inputs.done_url }}
+          UPLOAD_TOKEN: ${{ inputs.upload_token }}
+          SAVE_ICON: ${{ inputs.save_icon }}
+        run: |
+          echo "::add-mask::$UPLOAD_TOKEN"
+          [ -z "$UPLOAD_URL" ] || echo "::add-mask::$UPLOAD_URL"
+          xcodebuild -version; sw_vers
+          bash .mobilecode/build.sh "${{ inputs.mode }}"
+      # Saved so a later "Send to TestFlight" can skip compiling. Tarred: artifacts drop file permissions.
+      - name: Save archive
+        if: ${{ success() && inputs.reuse_run_id == '' && hashFiles('build/app.tar') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcarchive-${{ inputs.mode }}
+          path: build/app.tar
+          retention-days: 3
+      # Marks the reused archive as already uploaded (Apple rejects the same build number twice).
+      - name: Mark archive used
+        if: ${{ success() && inputs.reuse_run_id != '' }}
+        run: echo used > used.txt
+      - name: Upload used marker
+        if: ${{ success() && inputs.reuse_run_id != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: used-${{ inputs.reuse_run_id }}
+          path: used.txt
+          retention-days: 3
