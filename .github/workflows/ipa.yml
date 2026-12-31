@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # needed to create releases
 
 jobs:
   ipa:
@@ -45,3 +45,14 @@ jobs:
           name: ShotDay-ipa
           path: build/ipa/ShotDay.ipa
           if-no-files-found: error
+
+      - name: Publish to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}-${{ github.run_attempt }}" \
+            build/ipa/ShotDay.ipa \
+            --target "$GITHUB_SHA" \
+            --title "ShotDay build ${{ github.run_number }}" \
+            --notes "Unsigned IPA built from commit $GITHUB_SHA" \
+            --latest
